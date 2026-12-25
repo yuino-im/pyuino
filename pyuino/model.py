@@ -14,13 +14,12 @@ class YuinoModel(GPTNeoXPreTrainedModel, GenerationMixin):
     def __init__(self, config: GPTNeoXConfig):
         super().__init__(config)
         self.model = GPTNeoXModel(config)
-        self.c_loss_func = nn.BCEWithLogitsLoss(reduction="none")
+        self.loss_func = nn.BCEWithLogitsLoss(reduction="none")
         self.w_loss_func = nn.MSELoss(reduction="none")
         self.p_loss_func = nn.CrossEntropyLoss(ignore_index=config.pad_token_id)
         self.sigmoid = nn.Sigmoid()
 
         self.word_emb = nn.Linear(self.chive_vec, self.word_emb_size)
-        self.lm_win = nn.Linear(self.word_emb_size, int(config.hidden_size / 2))
         self.pos_emb = nn.Embedding(self.pos_ids_size, int(config.hidden_size / 2), dtype=config.dtype)
         self.lm_head = nn.Linear(config.hidden_size, (self.word_emb_size + self.pos_ids_size))
         self.w_head = nn.Linear(self.word_emb_size, self.chive_vec)
@@ -41,9 +40,9 @@ class YuinoModel(GPTNeoXPreTrainedModel, GenerationMixin):
 
         if labels is not None:
             input_w_embs = self.sigmoid(self.word_emb(labels))
-            inputs_embeds = torch.where((input_w_embs > 0.5), 1., 0.).to(input_w_embs.dtype)
-
-        inputs_embeds_in = torch.cat((self.lm_win(inputs_embeds.to(torch.bfloat16)), self.pos_emb(inputs_poss)), dim=2)
+            input_p_embs = self.sigmoid(self.pos_emb(inputs_poss))
+            inputs_embeds = torch.cat((input_w_embs, input_p_embs), dim=2)
+            inputs_embeds = torch.where((inputs_embeds > 0.5), 1., 0.).to(inputs_embeds.dtype)
 
         # training model
         outputs: BaseModelOutputWithPast = self.model(
@@ -51,11 +50,12 @@ class YuinoModel(GPTNeoXPreTrainedModel, GenerationMixin):
             attention_mask=attention_mask,
             position_ids=position_ids,
             past_key_values=past_key_values,
-            inputs_embeds=inputs_embeds_in,
+            inputs_embeds=inputs_embeds,
             use_cache=use_cache,
             cache_position=cache_position,
             **kwargs,
         )
+
         logits = self.lm_head(outputs.last_hidden_state)
 
         loss = None
@@ -65,11 +65,11 @@ class YuinoModel(GPTNeoXPreTrainedModel, GenerationMixin):
             shift_emb_labels = inputs_embeds[:, 1:].contiguous()
             emp_emb_labels = torch.zeros((inputs_embeds.shape[0], 1, inputs_embeds.shape[2]), dtype=inputs_embeds.dtype, device=inputs_embeds.device)
             shift_emb_labels = torch.cat((shift_emb_labels, emp_emb_labels), dim=1)
-            loss_c = self.c_loss_func(word_logits, shift_emb_labels)
+            loss_c = self.loss_func(outputs.last_hidden_state, shift_emb_labels)
             loss_c = loss_c.view(loss_c.size(0), -1).sum(dim=1).mean()
 
             # get loss word emb
-            w_dec = self.w_head(word_logits)
+            w_dec = self.w_head(logits[:, :, :self.word_emb_size])
             shift_emb_labels = labels[:, 1:].contiguous()
             emp_emb_labels = torch.zeros((labels.shape[0], 1, labels.shape[2]), dtype=labels.dtype, device=labels.device)
             shift_emb_labels = torch.cat((shift_emb_labels, emp_emb_labels), dim=1)
@@ -83,14 +83,13 @@ class YuinoModel(GPTNeoXPreTrainedModel, GenerationMixin):
             shift_pos_labels = torch.cat((shift_pos_labels, emp_pos_labels), dim=1)
             loss_p = self.p_loss_func(pos_logits.view(-1, self.pos_ids_size), shift_pos_labels.view(-1))
 
-            loss = (loss_c + loss_w) + loss_p
-            #print("loss_c: %f + loss_w: %f + loss_p: %f = %f" % (loss_c.item(), loss_w.item(), loss_p.item(), loss.item()))
+            loss = loss_c + loss_w + loss_p
 
         return CausalLMOutputWithPast(
             loss=loss,
             logits=logits,
-            past_key_values=outputs.past_key_values,
-            hidden_states=outputs.last_hidden_state,
+            cache=outputs.cache,
+            hidden_states=outputs.hidden_states,
             attentions=outputs.attentions,
         )
 
@@ -99,19 +98,7 @@ class YuinoModel(GPTNeoXPreTrainedModel, GenerationMixin):
         y = torch.where((y > 0.5), 1, 0)
         return sum(x * (1 << i) for i, x in enumerate(reversed(y.squeeze().tolist())))
 
-
-class YuinoConvModel(torch.nn.Module):
-    def __init__(self, model: YuinoModel):
-        super().__init__()
-        self.model = model
-
-    def forward(self, inputs_embeds):
-        # transformers>=4.5x builds the causal mask with torch.vmap inside
-        # create_causal_mask(), which torch.jit.trace cannot trace (it fails with
-        # "RuntimeError: unordered_map::at"). Passing an already-4D additive mask
-        # makes create_causal_mask early-exit and return it as-is, avoiding vmap.
-        b, s, _ = inputs_embeds.shape
-        mask = torch.full((s, s), float("-inf"), dtype=inputs_embeds.dtype, device=inputs_embeds.device)
-        mask = torch.triu(mask, diagonal=1).unsqueeze(0).unsqueeze(0).expand(b, 1, s, s)
-        outputs = self.model(inputs_embeds=inputs_embeds, attention_mask=mask, use_cache=False)
-        return outputs.logits
+    def get_pos_id(self, inputs_poss: torch.LongTensor) -> int:
+        y = self.sigmoid(self.pos_emb(inputs_poss))
+        y = torch.where((y > 0.5), 1, 0)
+        return sum(x * (1 << i) for i, x in enumerate(reversed(y.squeeze().tolist())))

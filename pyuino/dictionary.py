@@ -3,10 +3,11 @@ import csv
 import jaconv
 import torch
 import marisa_trie
+import gensim
 from typing import Optional, List
 from logging import getLogger
 from tqdm import tqdm
-import gensim
+from torch import nn
 from .model import YuinoModel
 from .pb import YuinoWord, YuinoDic
 

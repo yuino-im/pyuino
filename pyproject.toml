@@ -18,7 +18,6 @@ dependencies = [
     "gensim>=4.4.0",
     "jaconv",
     "marisa_trie",
-    "fasttext",
     "fastapi",
     "uvicorn>=0.54.0",
 ]

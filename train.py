@@ -1,12 +1,7 @@
 import argparse
 import json
-import torch
 from transformers import TrainingArguments, GPTNeoXConfig
-from pyuino import YuinoModel, YuinoTrainer, YuinoConverter, build_dictionary
-from pyuino.model import YuinoConvModel
-
-import os
-os.environ["TOKENIZERS_PARALLELISM"] = "true"
+from pyuino import YuinoModel, YuinoTrainer, build_dictionary
 
 # for Debug
 #os.environ["CUDA_VISIBLE_DEVICES"] = "0"
@@ -53,14 +48,14 @@ def train():
         learning_rate=1e-5,
         weight_decay=0.01,
         push_to_hub=False,
-        logging_steps=100,
+        logging_steps=10,
         eval_steps=100,
         save_steps=100,
         save_total_limit=2,
         num_train_epochs=args.epoch,
-        lr_scheduler_type="constant",
-        per_device_train_batch_size=128,
-        per_device_eval_batch_size=128,
+        lr_scheduler_type="cosine",
+        per_device_train_batch_size=256,
+        per_device_eval_batch_size=256,
         gradient_accumulation_steps=16,
         dataloader_num_workers=8,
         bf16=True,
