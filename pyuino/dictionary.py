@@ -9,7 +9,7 @@ from logging import getLogger
 from tqdm import tqdm
 from torch import nn
 from .model import YuinoModel
-from .pb import YuinoWord, YuinoPos, YuinoDic
+from .pb import YuinoWord, YuinoDic
 
 
 def _get_tqdm_bar(file_path):
@@ -34,16 +34,7 @@ def build_dictionary(chive_path="/var/data/chive-1.3-mc5_gensim/chive-1.3-mc5.kv
     model = YuinoModel.from_pretrained("YuinoLM")
     pos_id = YuinoDicPosId()
     anya_words = YuinoDic()
-    poss = []
     words = []
-
-    # reg pos_id
-    for i in range(pos_id.pos_id_size):
-        pos = YuinoPos()
-        pos.id = i
-        pos.vec = model.get_pos_id(torch.tensor(i))
-        poss.append(pos)
-    anya_words.poss.extend(poss)
 
     # add BOS (id=0)
     word = YuinoWord()
@@ -67,7 +58,7 @@ def build_dictionary(chive_path="/var/data/chive-1.3-mc5_gensim/chive-1.3-mc5.kv
                         word.read = jaconv.kata2hira(line[11])
                         word.pos = pos_id.get_pos_id((line[5], line[6], line[7], line[8], line[9], line[10]))
                         word.cost = int(line[3])
-                        word.vector = get_vector(line[0])
+                        word.vector = model.get_word_id(get_vector(line[0]))
                         words.append(word)
 
                     except RuntimeError as e:
@@ -110,7 +101,7 @@ class YuinoDicPosId:
 
 
 class YuinoDictionary:
-    def __init__(self, model_path: Optional[str]=None, num_bits=32):
+    def __init__(self, model_path: Optional[str]=None, num_bits=64):
         pos_id_path = os.path.join(model_path, "pos_id.csv")
         self._pos_id = YuinoDicPosId(pos_id_path)
         self._pos_emb = torch.eye(self._pos_id.pos_id_size)
@@ -125,16 +116,12 @@ class YuinoDictionary:
         trie_key = []
         trie_val = []
         self._words = []
-        self._pos_vec = []
 
         # add words
         for i, word in enumerate(yuino_words.words):
             trie_key.append(word.read)
             trie_val.append((i,))
             self._words.append(word)
-
-        for pos in yuino_words.poss:
-            self._pos_vec.append(pos.vec)
 
         # build trie
         self._trie = marisa_trie.RecordTrie("<L", zip(trie_key, trie_val))
@@ -165,6 +152,9 @@ class YuinoDictionary:
 
     def pos(self, wid):
         return self._words[wid].pos
+
+    def cost(self, wid):
+        return self._words[wid].cost
 
     def embed(self, words: List[int]):
         wt = []

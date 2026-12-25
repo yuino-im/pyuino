@@ -24,12 +24,12 @@ class YuinoCollator:
         pairs = []
         for m in text.split(" "):
             parts = m.split("/")
-            if len(parts) != 2:
+            if len(parts) != 3:
                 continue
 
             try:
-                surface = parts[0]
-                pos_id = int(parts[1])
+                surface = parts[1]
+                pos_id = int(parts[2])
             except ValueError:
                 continue
 
@@ -80,7 +80,7 @@ class YuinoTrainer(Trainer):
             training_args: TrainingArguments,
             data_cache_dir: str,
             data_len_per: float = 0.01,
-            valid_len_per: float = 0.1,
+            valid_len_per: float = 0.01,
             optimizers: Tuple[torch.optim.Optimizer, torch.optim.lr_scheduler.LambdaLR] = (None, None)
     ):
         all_dataset = YuinoDatasets(cache_dir=data_cache_dir, data_len_per=data_len_per)

@@ -60,6 +60,8 @@ class YuinoModel(GPTNeoXPreTrainedModel, GenerationMixin):
 
         loss = None
         if labels is not None:
+            # get loss conv emb
+            word_logits = logits[:, :, :self.word_emb_size]
             shift_emb_labels = inputs_embeds[:, 1:].contiguous()
             emp_emb_labels = torch.zeros((inputs_embeds.shape[0], 1, inputs_embeds.shape[2]), dtype=inputs_embeds.dtype, device=inputs_embeds.device)
             shift_emb_labels = torch.cat((shift_emb_labels, emp_emb_labels), dim=1)
