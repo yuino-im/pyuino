@@ -3,10 +3,10 @@ import csv
 import jaconv
 import torch
 import marisa_trie
+import gensim
 from typing import Optional, List
 from logging import getLogger
 from tqdm import tqdm
-import fasttext
 from torch import nn
 from .model import YuinoModel
 from .pb import YuinoWord, YuinoPos, YuinoDic
@@ -19,15 +19,11 @@ def _get_tqdm_bar(file_path):
     return bar
 
 
-def build_dictionary(fs_model_path="./model.bin"):
-    ft_model = fasttext.load_model(fs_model_path)
-    sigmoid = nn.Sigmoid()
-
+def build_dictionary(chive_path="/var/data/chive-1.3-mc5_gensim/chive-1.3-mc5.kv"):
+    vectors = gensim.models.KeyedVectors.load(chive_path)
     def get_vector(input_text: str):
-        y = sigmoid(torch.tensor(ft_model[input_text], dtype=torch.bfloat16))
-        y = torch.where((y > 0.5), 1, 0)
-        powers = 2 ** torch.arange(y.size(0) - 1, -1, -1)
-        return (y * powers).sum().item()
+        in_txt = input_text if input_text in vectors else "unk"
+        return torch.tensor(vectors[in_txt].tolist())
 
     logger = getLogger("YuinoDictionaryBuilder")
     dic_csv_files = [
@@ -51,10 +47,10 @@ def build_dictionary(fs_model_path="./model.bin"):
 
     # add BOS (id=0)
     word = YuinoWord()
-    word.surface = "[CLS]"
-    word.read = "[CLS]"
+    word.surface = "bos"
+    word.read = "bos"
     word.pos = pos_id.bos_id
-    word.vector = get_vector("__BOS")
+    word.vector = model.get_word_id(get_vector("bos"))
     words.append(word)
 
     for csv_file in dic_csv_files:
@@ -155,7 +151,7 @@ class YuinoDictionary:
     def build_word_tree(self, in_text):
         in_len = len(in_text) + 1
         nodes_set = [[] for _ in range(in_len)]
-        nodes_set[0] = ["[CLS]"]
+        nodes_set[0] = ["bos"]
         for i in range(in_len):
             for prefix in self._trie.prefixes(in_text[i:]):
                 nodes_set[i + len(prefix)].append(prefix)
@@ -172,9 +168,15 @@ class YuinoDictionary:
 
     def embed(self, words: List[int]):
         wt = []
+        pos = []
         for wid in words:
             w_vec = (self._words[wid].vector >> self._shifts) & 1
-            p_vec = (self._pos_vec[self.pos(wid)] >> self._shifts) & 1
-            emb = torch.cat([w_vec, p_vec]).float()
+            emb = torch.cat([w_vec]).float()
             wt.append(emb.unsqueeze(0))
-        return torch.cat(wt).unsqueeze(0)
+            pos.append(self.pos(wid))
+
+        return torch.cat(wt).unsqueeze(0), torch.tensor(pos).unsqueeze(0)
+
+    def word_embed(self, wid: int):
+        emb = (self._words[wid].vector >> self._shifts) & 1
+        return emb.float().unsqueeze(0)

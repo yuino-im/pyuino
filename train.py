@@ -1,10 +1,7 @@
 import argparse
 import json
-from transformers import TrainingArguments, Qwen3Config
+from transformers import TrainingArguments, GPTNeoXConfig
 from pyuino import YuinoModel, YuinoTrainer, build_dictionary
-
-import os
-os.environ["TOKENIZERS_PARALLELISM"] = "true"
 
 # for Debug
 #os.environ["CUDA_VISIBLE_DEVICES"] = "0"
@@ -31,16 +28,16 @@ def train():
         learning_rate=1e-5,
         weight_decay=0.01,
         push_to_hub=False,
-        logging_steps=100,
+        logging_steps=10,
         eval_steps=100,
         save_steps=100,
         save_total_limit=2,
         num_train_epochs=args.epoch,
         lr_scheduler_type="cosine",
-        per_device_train_batch_size=64,
-        per_device_eval_batch_size=64,
+        per_device_train_batch_size=256,
+        per_device_eval_batch_size=256,
         gradient_accumulation_steps=16,
-        dataloader_num_workers=4,
+        dataloader_num_workers=8,
         bf16=True,
         remove_unused_columns=False,
     )
@@ -48,7 +45,7 @@ def train():
     if args.init_train:
         with open(args.conf, 'r') as f:
             m_config = json.load(f)
-            m_config = Qwen3Config.from_dict(m_config)
+            m_config = GPTNeoXConfig.from_dict(m_config)
             model = YuinoModel(m_config)
     else:
         model = YuinoModel.from_pretrained(model_id)
